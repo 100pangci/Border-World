@@ -1,5 +1,11 @@
 # Border World
 
+<a name="project-top"></a>
+
+<p align="center"><img src=".github/readme-banner.svg" width="100%" alt="Minecraft / World generation — Beyond the familiar terrain"></p>
+
+<p align="center"><a href="#guide-1">这是什么</a> &nbsp; · &nbsp; <a href="#guide-2">效果</a> &nbsp; · &nbsp; <a href="#guide-6">怎么玩</a></p>
+
 ![边境之地效果展示](docs/img/farlands-showcase.jpg)
 
 > 以**实际出生点所在区块的中心**（`chunkX*16+8, chunkZ*16+8`）为锚点，保留一块完全原版的正常区；
@@ -14,6 +20,8 @@ Fabric 1.21.1 · Java 21 · 客户端/服务端通用
 
 ---
 
+<a name="guide-1"></a>
+
 ## 这是什么
 
 一块"正常世界的孤岛"：以出生区块中心为锚点的 10×10 区块（160×160 格）内**与原版逐位一致**（含矿物、洞穴、结构、生物群系），
@@ -22,6 +30,8 @@ Fabric 1.21.1 · Java 21 · 客户端/服务端通用
 适合：想看现代版本里"真正像旧版"的边境之地，又不想丢掉出生点那块正常基地。
 
 ---
+
+<a name="guide-2"></a>
 
 ## 效果
 
@@ -125,6 +135,8 @@ sampledY = base + mod(y − lift − base, STACK_PERIOD)      // base=24, PERIOD
 
 依赖：Fabric Loom 1.11.8 / Fabric Loader 0.19.5 / Fabric API 0.116.17+1.21.1 / Yarn 1.21.1+build.3 / JDK 21。
 
+<a name="guide-6"></a>
+
 ## 怎么玩
 
 1. 进入存档后正常游玩（默认创造模式 + 已开作弊，便于观察）。
@@ -195,3 +207,7 @@ This Source Code Form is subject to the terms of the Mozilla Public
 License, v. 2.0. If a copy of the MPL was not distributed with this
 file, You can obtain one at https://mozilla.org/MPL/2.0/.
 ```
+
+---
+
+<p align="center"><a href="https://github.com/100pangci">100pangci</a> &nbsp; · &nbsp; <a href="#project-top">↑ Border-World</a></p>
