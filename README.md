@@ -24,8 +24,8 @@ Fabric 1.21.1 · Java 21 · 客户端/服务端通用
 
 ## 这是什么
 
-一块"正常世界的孤岛"：以出生区块中心为锚点的 10×10 区块（160×160 格）内**与原版逐位一致**（含矿物、洞穴、结构、生物群系），
-越出安全区 16 格过渡带后，世界开始变成旧版那种**层叠错位的边境之地**，一直延伸到无穷远。
+一块"正常世界的孤岛"：以主世界出生区块中心为锚点，切比雪夫距离不超过 80 格时**采样坐标保持原值**。
+越出正常区就可能看到层叠地形，经过 16 格过渡带后，畸变系数达到最大值。
 
 适合：想看现代版本里"真正像旧版"的边境之地，又不想丢掉出生点那块正常基地。
 
@@ -37,8 +37,8 @@ Fabric 1.21.1 · Java 21 · 客户端/服务端通用
 
 | 区域 | 范围（以出生区块中心为起点，切比雪夫距离） | 行为 |
 | --- | --- | --- |
-| 正常区 | ≤ 80 格（10×10 区块） | 与 Vanilla **逐位一致** |
-| 过渡带 | 80 → 96 格（1 区块） | 畸变系数平滑 0 → 1 |
+| 正常区 | ≤ 80 格 | 不对采样坐标施加畸变 |
+| 过渡带 | 80 < 距离 < 96 格 | 系数平滑增大，竖直层叠和逐层错位已生效 |
 | 边境之地 | ≥ 96 格 | 旧版机制：层叠 + 错位 + 灌水，直到建造上限 |
 
 ---
@@ -55,7 +55,7 @@ Fabric 1.21.1 · Java 21 · 客户端/服务端通用
 竖直采样坐标被**折返**，于是同一段地形沿高度一层层重复堆叠：
 
 ```text
-sampledY = base + mod(y − lift − base, STACK_PERIOD)      // base=24, PERIOD=72
+sampledY = base + mod(y − lift − base + phase, period)  // base=24，基准周期 72，方向修正见设计文档
 ```
 
 每一层的顶部会重新经过地表 → 层顶自然带草皮；层与层之间是横切面与空隙。
@@ -80,7 +80,7 @@ sampledY = base + mod(y − lift − base, STACK_PERIOD)      // base=24, PERIOD
 > *"any area beneath sea level, excluding regular caves, are flooded with water"*
 
 原版含水层在 `e = floodedness − h > 0` 时会把区域填到海平面；远区把 floodedness 抬到 1，
-于是层间空隙全部被海水淹没（旧版的 "flooded layers"）。
+让海平面以下的层间空隙更容易被水淹没（旧版的 "flooded layers"）。
 
 ### ⑤ 跟随本地地形
 
@@ -103,7 +103,7 @@ sampledY = base + mod(y − lift − base, STACK_PERIOD)      // base=24, PERIOD
 | `TRANSITION_WIDTH_BLOCKS` | 16 | 过渡带宽度 |
 | `FARLANDS_STACK_PERIOD` | 72 | **层叠周期**：一层多厚（越小层越多；经典 5~7 层） |
 | `FARLANDS_VERTICAL_PIVOT` | 24 | 层底高度 |
-| `FARLANDS_LAYER_OFFSET` | 72 | **每层横向错位**幅度（砖墙式错位） |
+| `FARLANDS_LAYER_OFFSET` | 72 | **每层横向错位**尺度（每轴最多偏移 36 格） |
 | `FARLANDS_CORNER_DIAGONAL` | 40 | 角落斜线：层理相位随两轴溢出比值的倾斜量 |
 | `FARLANDS_CORNER_PERIOD_SWING` | 0.35 | 角落层厚摆幅（层的融合/分裂） |
 | `FARLANDS_AXIS_PIN` | 0 | 坐标钉死强度（0 = 跟随本地地形；→1 = 旧版无限隧道） |
@@ -130,8 +130,10 @@ sampledY = base + mod(y − lift − base, STACK_PERIOD)      // base=24, PERIOD
 ./gradlew runServer -Pbw.selftest=true
 
 # 完全关闭畸变（A/B 对照）
-./gradlew runClient -Pbw.warp=false
+./gradlew runServer -Pbw.warp=false
 ```
+
+[build.gradle](build.gradle) 只为 `runServer` 转发 `-Pbw.selftest` 和 `-Pbw.warp`。直接启动游戏或服务端时，对应的 JVM 参数分别是 `-Dborderworld.selfTest=true` 和 `-Dborderworld.warpEnabled=false`，重启生效。上表中的地形参数是 Java 常量，修改后需要重新构建。
 
 依赖：Fabric Loom 1.11.8 / Fabric Loader 0.19.5 / Fabric API 0.116.17+1.21.1 / Yarn 1.21.1+build.3 / JDK 21。
 
@@ -139,12 +141,10 @@ sampledY = base + mod(y − lift − base, STACK_PERIOD)      // base=24, PERIOD
 
 ## 怎么玩
 
-1. 进入存档后正常游玩（默认创造模式 + 已开作弊，便于观察）。
-2. 出生点周围就是安全区；**向南/东走约 100 格**就会看到第一片层叠石壁。
-3. 建议指令：
-   - `/tp 0 80 100` —— 安全区外第一片
-   - `/tp 200 130 200` —— 角落区（两轴同时"溢出"，能看斜向层理）
-   - `/gamemode spectator` + 飞高 —— 看整片层叠地貌
+1. 使用 Minecraft 1.21.1、Fabric Loader、Fabric API 和 Java 21。把 `build/libs/` 或 Release 中的 `borderworld-*.jar` 放入对应实例的 `mods/`，跳过 `-sources.jar`。
+2. 建议新建测试世界。模组只在主世界安装畸变，不会自动切换创造模式或授予命令权限。查找日志中的“出生区块锚定”，记录 `center=(X, Z)`。
+3. 从中心沿 X 或 Z 轴走约 100 格观察层叠地形。若中心为 `(8, 8)` 且有命令权限，可先切换到 `/gamemode spectator`，再用 `/tp 8 130 108` 观察单轴方向，或用 `/tp 200 130 200` 观察角落。
+4. 修改世界出生点到另一个区块后，锚点随之更新。既有区块不会因此重新生成，比较不同参数时请使用独立的新存档。
 
 ---
 
@@ -178,14 +178,14 @@ docs/
   img/farlands-showcase.jpg      效果图
 ```
 
-`core/` 里的数学**零 Minecraft 依赖**，迁移到新版本时只需重写 mixin 与 `SpawnRegion`。
+`core/` 里的纯数学类可以独立编译。迁移时需要检查 `SpawnRegion`、`worldgen/` 包装器、mixin 与目标版本的接口。
 
 ---
 
 ## 验证
 
-- **正常区逐位自检**：`-Dborderworld.selfTest=true` → 正常区与原版逐位一致、边境区已畸变。
-- **纯数学自检**：`tools/SelfCheck.java` 独立可跑（层叠折返、每层错位、角落比值、连续性等）。
+- **正常区逐位自检**：`DensityProbe` 对 12 个固定坐标的密度函数采样进行对照。点位按出生区块 `(0, 0)` 设计，不能据此推断所有生成方块都相同。
+- **纯数学自检**：`tools/SelfCheck.java` 可独立运行。当前默认参数下，JDK 21 复测 38 项通过、4 项失败，详见[验证记录](docs/VERIFICATION.md)。
 - 详细的实测数据、剖面图与"试过但放弃的方案"见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) 与 [`docs/DESIGN.md`](docs/DESIGN.md)。
 
 ## 参考

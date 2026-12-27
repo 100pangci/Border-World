@@ -32,7 +32,9 @@
 
 ## 2. 现代实现思路（本 Mod 方案）
 
-### 2.1 核心类比
+### 2.1 早期谐波方案（默认关闭）
+
+下面是谐波方案的设计动机。当前主、次谐波强度和径向斜坡均为 0，默认地形主要来自 2.4 节中的层叠与错位。
 
 | 经典机制 | 本 Mod 的现代类比 |
 | --- | --- |
@@ -54,7 +56,7 @@ d v / d u = 1 + A1 cos(...) + A2 cos(...) + R
 ```
 
 - `A1 ≈ 1`：导数可降至 0（停滞带，产生墙/平面）；`A1 > 1` 时局部折叠（镜像地形，更像经典"重复"结构）。
-- `P1` 控制"墙/平台"的间距尺度（默认 96 格）。
+- `P1` 控制"墙/平台"的间距尺度（当前常量为 128 格）。
 - 次谐波 `A2/P2` 打破完美周期性，模拟多八度叠加后的不规则外观。
 - 变换是**有界、连续、C¹**的，因此不会产生 NaN / 极端值，原版管线（spline /
   rangeChoice / squeeze / aquifer）全部照常工作。
@@ -78,7 +80,7 @@ d v / d u = 1 + A1 cos(...) + A2 cos(...) + R
    `ChunkNoiseSampler` 的插值路径不变。
 3. 正常区（distortion = 0）**短路返回原坐标**，与原版逐位一致。
 
-### 2.3 区域划分（连续，无接缝）
+### 2.3 区域划分与过渡系数
 
 以**出生区块中心** `(cx*16+8, cz*16+8)` 为原点，切比雪夫距离 `d = max(|dx|,|dz|)`：
 
@@ -89,37 +91,36 @@ d >= R0 + W        : 完整边境之地
 alpha = smoothstep(clamp((d - R0)/W, 0, 1))     // C¹ 连续
 ```
 
-坐标变换按 `alpha` 混合：`p' = p + alpha * (far(p) - p)`；`alpha == 0` 时**不做任何浮点运算**。
+平滑变化的是 `NormalRegion` 计算的系数。系数为 0 时直接返回原坐标。系数大于 0 后，`transformY` 已执行抬升和高度折返，`transformX/Z` 也会先叠加逐层偏移，再对其余部分应用系数。因此不能把所有坐标都写成统一的线性插值，也不能据此断言地形处处连续。
 
-- 连续函数 → 跨 chunk 无断层（相邻 chunk 在共享采样点得到相同值）。
-- 过渡带 16 格内畸变幅度平滑增强。
-
-### 2.4 最终实现：坐标钉死 + 高度层叠（旧版机制的直接对应）
+### 2.4 默认实现：本地地形、层叠与逐层错位
 
 排查历程（每一步都有实测记录）：密度偏移（高度不可控）→ 水平位移（平地无高差）→
 垂直位移但不包 `y_clamped_gradient`（被深度梯度抵消）→ 整片抬到天花板（实心石头，无形态）
 → 小尺度削碎（浮岛汤）→ **照 Wiki 描述实现旧版机制**（最终）。
 
 ```text
-① 坐标钉死（对应旧版 int 饱和）
-   FarlandsTransform.pin()：超出安全区的采样 x/z 夹在边界
-   → 该轴上噪声不再变化 = 旧版"沿轴无限延伸的笔直隧道"
+① 默认跟随本地地形（FARLANDS_AXIS_PIN = 0）
+   调高 axisPin 时，才将超出正常区的 x/z 按比例拉向边界。
+   调至 1 时，先夹到边界，再叠加每层的横向错位。
 
 ② 高度层叠（对应旧版 Corner Far Lands 的 stack）
-   sampledY = base + mod(y − lift − base, STACK_PERIOD)      base=24, PERIOD=72
+   sampledY = base + mod(y − lift − base + phase, period)   base=24，基准周期=72
    → 同一段地形剖面沿高度重复堆叠，层间露出横切面与空隙
 
 ③ 角落（Corner Far Lands）
-   两轴同时溢出时，旧版结构只取决于两轴"超出量"的比值（沿角落射线的直线恒定）
+   ux、uz 分别为两轴距离超过 80 格的部分，最小取 0。ratio = ux / (ux + uz)，和接近零时取 0.5
    → 层理相位 CORNER_DIAGONAL·(ratio−0.5)·2 倾斜（放射状斜线）；
      层厚 STACK_PERIOD·(1 + SWING·(ratio−0.5)) 随方向变化（层融合/分裂）；
      取绝对值 → 象限镜像（与 Wiki 记载一致）
 
 ④ 每层横向错位与参差
-   每层的采样 x/z 按"层号哈希"再平移 LAYER_OFFSET（72 格）→ 层与层砖墙式错开
+   每轴位移 = 0.5 × LAYER_OFFSET × hashNoise(层号, 种子)，默认范围约为 ±36 格
    （对照旧版截图 Corner_Far_Lands.png：地皮是一块块错开的，不是上下对齐的千层饼）
    另有切片抬升（X 40@96 + Z 28@48）与混沌（chaosLift，20 格）做细部参差
 ```
+
+远处灌水由 `WarpInstaller` 安装的 `FarZoneOverrideFunction` 实现。它将 `fluidLevelFloodednessNoise` 按 `alpha` 从原采样值过渡到 1.0，最终流体仍由含水层逻辑决定。
 
 **尝试过但放弃的**（记录在案，避免重走）：
 - 「二元化密度」：直接把 `finalDensity` 替换成某噪声的符号（最字面的复现）——
@@ -134,7 +135,7 @@ alpha = smoothstep(clamp((d - R0)/W, 0, 1))     // C¹ 连续
 com.borderworld
   BorderWorld                    Mod 入口
   config/FarlandsConfig          全部可调常量（已按"未来可改配置文件"组织）
-  core/SpawnRegion               实际出生区块获取 / 缓存 / 持久化（MC 侧）
+  core/SpawnRegion               从主世界出生点获取并缓存锚点，世界加载或出生区块变化时刷新
   core/NormalRegion              正常区/过渡区判定（距离 → distortion）
   core/FarlandsTransform         纯数学：transformX/Y/Z, getDistortionFactor
   core/WorldgenMath              纯数学工具 + 经典 Far Lands 参考数学
@@ -142,7 +143,7 @@ com.borderworld
 ```
 
 `core/` 中的 `FarlandsTransform`、`WorldgenMath`、`NormalRegion` **零 Minecraft 依赖**，
-可直接复用到 26.x（迁移时只需重写 mixin 与 SpawnRegion 的 MC 侧接口）。
+可独立编译。跨版本迁移还需验证 `worldgen/`、mixin 与 `SpawnRegion` 的接口。
 
 ## 4. 分阶段验证
 
@@ -151,7 +152,7 @@ com.borderworld
 | 1 | 工程可构建 | `./gradlew build` + 启动 dev server |
 | 2 | 出生区块获取/持久化 | 服务端日志 + 重启后一致 |
 | 3 | 10×10 正常区判定 | 单元自测 + 日志 |
-| 4 | 正常区与 Vanilla 一致 | 同种子双服务端（原版/带 Mod）区块 NBT 全量比对 |
+| 4 | 正常区与 Vanilla 一致 | 同一进程的 `DensityProbe` 固定点对照，区块统计作为补充 |
 | 5 | 注入点确认 | 反编译源码核查 + 采样探针日志 |
 | 6 | 边境之地数学 | 区块高度统计（局部陡坡/停滞带比例） |
 | 7 | 连续过渡 | 沿射线采样 distortion/高度曲线，检查分段连续性 |
@@ -159,5 +160,4 @@ com.borderworld
 | 9 | biome/洞穴/矿物/结构 | 区块 NBT 中 biome 数组、洞穴空洞、矿石方块、structure starts 统计 |
 | 10 | 整理配置与文档 | 代码走查 + README |
 
-> 阶段 4 的比对脚本放 `tools/`，用 Python 解析 region 文件（block states / biomes），
-> 避免依赖 Minecraft 本体。
+> `DensityProbe` 需要服务端。离线区块统计使用 `tools/world_compare.py`，验证范围与复现条件见 [VERIFICATION.md](VERIFICATION.md)。

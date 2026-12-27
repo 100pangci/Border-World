@@ -8,18 +8,31 @@
 
 ## 当前实现（v0.1.0）：层叠 + 每层错位 + 灌水 + 跟随本地地形
 
-机制（与 README 一一对应）：
+### 当前源码的独立复测
+
+在 Windows 上用 JDK 21.0.12.1 编译并运行 `e11b6a79` 的 `tools/SelfCheck.java`，得到 **38 项通过、4 项失败**（退出码 1）。下面保留早期的服务端与渲染记录。本次仅复测纯数学代码。
+
+| 失败项 | 当前结果 | 断言 |
+| --- | ---: | ---: |
+| X 坐标变换二阶差分最大值 | 21.7162 | ≤ 0.300 |
+| 轴向导数最小值 | 1.00 | < 0.6 |
+| 轴向导数最大值 | 1.00 | > 1.4 |
+| 固定 X/Z、不同高度的横向位置数量 | 4 | 至少 5 |
+
+当前配置关闭了主、次谐波和径向斜坡，轴向导数为 1，两个导数断言仍预期有强弱变化。另两项分别反映采样坐标的跳变和指定高度样本的错位数量，需要结合当前层叠逻辑检查。
+
+### 机制与早期记录
 
 ```text
-① 高度层叠      sampledY = 24 + mod(y − lift − 24, 72)        → 地形一层层堆到建造上限
-② 每层横向错位  每层按层号哈希把采样 x/z 再平移（72 格）        → 砖墙式错开的地皮
+① 高度层叠      sampledY = 24 + mod(y − lift − 24 + phase, period)        → 地形一层层堆到建造上限
+② 每层横向错位  每层按层号哈希把采样 x/z 再平移（每轴最多 36 格）        → 砖墙式错开的地皮
 ③ 角落斜理      层相位/层厚随两轴溢出比值变化（40 / ±0.175）    → 放射斜线、层融合/分裂
 ④ 海平面灌水    远区 fluidLevelFloodednessNoise = 1            → 层间空隙灌满海水
 ⑤ 跟随本地地形  FARLANDS_AXIS_PIN = 0（默认）                  → 本地草皮/沙地/植被不变
 ⑥ 细部参差      切片抬升 X 40@96 + Z 28@48、混沌 20 格
 ```
 
-验证（2026-09-26，种子 1234567890）：
+历史验证（2026-09-26，种子 1234567890）：
 
 ```text
 纯数学自检 tools/SelfCheck.java         通过 42 / 失败 0
@@ -119,7 +132,7 @@ python3 tools/slice_render.py --dir run/server --world world-corner \
 
 ### 4.1 逐位自检（`-Dborderworld.selfTest=true`）
 
-在同一进程、同一棵密度函数树上，把 Overworld 的 `NoiseRouter` **全部 15 个字段**在两个位置各采样一次：
+在同一进程、同一棵密度函数树上，把 Overworld 的 `NoiseRouter` **全部 15 个字段**在 12 个固定位置各采样两次：
 一次按当前（畸变开启），一次临时强制恒等变换，然后**逐位比较 double 的原始 bit**。
 
 ```text
@@ -130,7 +143,7 @@ python3 tools/slice_render.py --dir run/server --world world-corner \
 - 正常区采样点（6 个，切比雪夫距离 ≤ 80）：`(8,80,8) (8,64,8) (-40,70,40) (70,100,-70) (-72,80,88) (88,80,-72)` → **完全逐位一致**
 - 过渡区/边境区采样点（6 个）：`(96,80,8) (8,80,96) (112,80,8) (200,80,200) (-500,70,300) (1200,120,-800)` → 全部出现差异
 
-结论：**正常区内我们改动的那一层数学没有产生任何数值差异**——这是比"区块方块对比"更强的证据。
+以上结果覆盖给定种子的采样点。`DensityProbe.POINTS` 使用绝对坐标，换种子或更改出生区块后，请先检查点位的区域归属。该自检不比较每个方块或完整区块 NBT。
 
 ### 4.2 为什么不做跨进程逐方块全等比较
 
@@ -152,7 +165,7 @@ python3 tools/slice_render.py --dir run/server --world world-corner \
 2. **biome 数组**：原版 vs 原版2、mod vs 原版 均逐位一致（biome 是气候噪声驱动，属密度层）。
 
 > 说明：即使把 warp 完全关掉，dev 环境（Fabric + Fabric API）与原版之间也会出现同量级的 feature 级差异，
-> 所以 4.1 的逐位自检才是"我们的代码没改正常区"的决定性证据。
+> 所以这里分别记录密度函数采样与最终地形统计，避免将两者混为一谈。
 
 ## 阶段 6/7/8/9：边境之地实测
 
@@ -280,7 +293,7 @@ vanilla（112896 列）:
 
 > 说明：上面的阶段 6/7/8/9 详细数据是在首版参数下测得的；参数加强后各判据结论不变
 > （正常区仍逐位一致、过渡仍连续、无区块接缝、生态照常），只是畸变幅度更大。
-> 逐位自检（4.1 节）与参数无关，始终成立。
+> 复测 4.1 时须核对出生区块、区域半径和畸变开关。
 
 ## 【历史方案·已废弃】垂直阶跃墙
 
@@ -335,6 +348,8 @@ x=169 z: … 277→278   80 → 50  （一步 30 格）
 
 ## 复现命令
 
+以下命令从项目根目录用 Bash 执行。步骤 1 只需要 JDK 21。步骤 2–4 需要预先准备独立的开发服务端和原版对照服，使用相同种子和 `level-name=world`，并配置本机测试用的 RCON。脚本会清除已有的强制加载列表、保存世界并停止服务端，请勿连接正在使用的世界。对照服的 `server.jar` 请事先放到 `run/vanilla/`。区块分析使用 Python 的 `nbtlib`，渲染还需要 Pillow。先完成下方“原版基线”再运行步骤 4。
+
 ```bash
 # 1) 纯数学自检
 javac -d /tmp/selfcheck \
@@ -347,25 +362,25 @@ python3 tools/mc_harness.py --start "./gradlew runServer --console=plain -Pbw.se
     --server-dir run/server --log /tmp/opencode/bw-selftest.log
 grep selfTest /tmp/opencode/bw-selftest.log
 
-# 3) 批量生成区块（注意 forceload 每维度上限 256 区块，harness 会自动分批）
+# 3) 多个矩形依次执行，每个矩形不超过 256 个区块。脚本不会切分单个超大矩形。
 python3 tools/mc_harness.py --start "./gradlew runServer --console=plain" \
     --server-dir run/server --world world --log /tmp/opencode/bw-mod.log \
-    --forceload-around-spawn 7 7 --forceload 12 12 19 19
+    --forceload -10 -10 -1 10 --forceload 0 -10 10 10 --forceload 12 12 19 19
 
 # 4) 比较 / 统计 / 接缝 / 环带 / 渲染 / 调参
-python3 tools/world_compare.py terrain --a run/server --world-a world-warp --b run/vanilla --chunks -10 -10 10 10
-python3 tools/world_compare.py stats   --dir run/server --world world-warp --label modded-far --chunks 12 12 19 19
-python3 tools/world_compare.py seams   --dir run/server --world world-warp --label modded --chunks 0 0 10 10
-python3 tools/world_compare.py rings   --dir run/server --world world-warp --label modded --chunks 0 0 10 10 --center-chunk 0 0 --step 16
-python3 tools/world_compare.py render  --dir run/server --world world-warp --chunks -10 -10 10 10 --center-chunk 0 0 --out /tmp/opencode/bw-map-mod.png
-python3 tools/tune_warp.py --dir run/vanilla --chunks -10 -10 10 10 --center-chunk 0 0
+python3 tools/world_compare.py terrain --a run/server --world-a world --b run/vanilla --world-b world --chunks -10 -10 10 10
+python3 tools/world_compare.py stats   --dir run/server --world world --label modded-far --chunks 12 12 19 19
+python3 tools/world_compare.py seams   --dir run/server --world world --label modded --chunks 0 0 10 10
+python3 tools/world_compare.py rings   --dir run/server --world world --label modded --chunks 0 0 10 10 --center-chunk 0 0 --step 16
+python3 tools/world_compare.py render  --dir run/server --world world --chunks -10 -10 10 10 --center-chunk 0 0 --outer-radius 96 --out /tmp/opencode/bw-map-mod.png
+python3 tools/tune_warp.py --dir run/vanilla --chunks -10 -10 10 10 --center-chunk 0 0 --transition 16
 ```
 
 原版基线：
 
 ```bash
 python3 tools/mc_harness.py \
-    --start "java -Xmx1G -jar ~/.gradle/caches/fabric-loom/1.21.1/minecraft-server.jar --nogui" \
+    --start "java -Xmx1G -jar server.jar --nogui" \
     --cwd run/vanilla --server-dir run/vanilla --log /tmp/opencode/bw-vanilla.log \
-    --forceload -10 -10 10 10
+    --forceload -10 -10 -1 10 --forceload 0 -10 10 10
 ```
